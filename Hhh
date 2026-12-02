@@ -1,0 +1,121 @@
+local Players = game:GetService("Players")
+local VirtualUser = game:GetService("VirtualUser")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+
+local ENV = (getgenv and getgenv()) or _G
+
+-- Clean up previous instance if re-executed in Delta
+if ENV._AntiAFKCleanup then
+	pcall(ENV._AntiAFKCleanup)
+end
+
+local INTERVAL = 600 -- 10 minutes (600 seconds)
+local remaining = INTERVAL
+local flashTimer = 0
+
+-- Resolve UI parent for Delta
+local function getGuiParent()
+	if typeof(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then
+			return hui
+		end
+	end
+	local player = Players.LocalPlayer
+	return (player and player:FindFirstChildOfClass("PlayerGui")) or CoreGui
+end
+
+-- 1. ScreenGui Setup
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DeltaAntiAFKWatermark"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.DisplayOrder = 999999
+screenGui.Parent = getGuiParent()
+
+-- 2. Centered Click-Through Watermark Label
+local watermark = Instance.new("TextLabel")
+watermark.Name = "CountdownWatermark"
+watermark.Size = UDim2.new(0, 340, 0, 75)
+watermark.Position = UDim2.new(0.5, 0, 0.5, 0)
+watermark.AnchorPoint = Vector2.new(0.5, 0.5)
+watermark.BackgroundTransparency = 1
+watermark.Active = false -- Ensures clicks pass through
+watermark.TextColor3 = Color3.fromRGB(0, 255, 102)
+watermark.TextTransparency = 0.35
+watermark.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+watermark.TextStrokeTransparency = 0.65
+watermark.Font = Enum.Font.Code
+watermark.TextSize = 24
+watermark.Text = "ANTI-AFK ACTIVE\nNext Click: 10:00"
+watermark.Parent = screenGui
+
+-- Virtual Left-Click Function
+local function sendVirtualClick()
+	pcall(function()
+		VirtualUser:CaptureController()
+		local cam = workspace.CurrentCamera
+		local cf = cam and cam.CFrame or CFrame.new()
+		VirtualUser:ClickButton1(Vector2.new(0, 0), cf)
+	end)
+	flashTimer = 1.5
+end
+
+-- Backup: Trigger immediately if Roblox fires Idled
+local idleConn
+local function bindIdleEvent()
+	if idleConn then
+		idleConn:Disconnect()
+		idleConn = nil
+	end
+	local player = Players.LocalPlayer
+	if player then
+		idleConn = player.Idled:Connect(function()
+			sendVirtualClick()
+			remaining = INTERVAL
+		end)
+	end
+end
+
+bindIdleEvent()
+local playerAddedConn = Players:GetPropertyChangedSignal("LocalPlayer"):Connect(bindIdleEvent)
+
+local function formatCountdown(seconds)
+	local mins = math.floor(seconds / 60)
+	local secs = math.floor(seconds % 60)
+	return string.format("%02d:%02d", mins, secs)
+end
+
+-- 3. Countdown Loop
+local secondAccumulator = 0
+local heartbeatConn = RunService.Heartbeat:Connect(function(deltaTime)
+	if flashTimer > 0 then
+		flashTimer = math.max(0, flashTimer - deltaTime)
+	end
+
+	secondAccumulator += deltaTime
+	if secondAccumulator >= 1 then
+		secondAccumulator -= 1
+		remaining -= 1
+
+		if remaining <= 0 then
+			sendVirtualClick()
+			remaining = INTERVAL
+		end
+	end
+
+	if flashTimer > 0 then
+		watermark.Text = "ANTI-AFK ACTIVE\nVIRTUAL CLICK SENT!"
+	else
+		watermark.Text = "ANTI-AFK ACTIVE\nNext Click: " .. formatCountdown(remaining)
+	end
+end)
+
+-- Register cleanup function for re-execution
+ENV._AntiAFKCleanup = function()
+	if heartbeatConn then heartbeatConn:Disconnect() end
+	if idleConn then idleConn:Disconnect() end
+	if playerAddedConn then playerAddedConn:Disconnect() end
+	if screenGui then screenGui:Destroy() end
+end
