@@ -1,0 +1,263 @@
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+
+local ENV = (getgenv and getgenv()) or _G
+if ENV._HanzxsCleanup then
+    pcall(ENV._HanzxsCleanup)
+end
+
+local statusText
+local systemEnabled = true -- Status utama sistem hanzxs
+local originalSettings = {} -- Menyimpan pengaturan asli sebelum optimasi
+local originalTransparencies = {} -- Menyimpan transparansi asli tiap BasePart
+local isOptimized = false
+local running = true
+
+-- ==========================================
+-- 0. SIMPAN PENGATURAN ASLI (Untuk Fitur OFF)
+-- ==========================================
+local function saveOriginalSettings()
+    originalSettings.GlobalShadows = Lighting.GlobalShadows
+    originalSettings.Brightness = Lighting.Brightness
+    originalSettings.ClockTime = Lighting.ClockTime
+    originalSettings.FogEnd = Lighting.FogEnd
+    pcall(function()
+        originalSettings.QualityLevel = settings().Rendering.QualityLevel
+    end)
+end
+saveOriginalSettings()
+
+-- ==========================================
+-- 1. FUNGSI UI & BLACK SCREEN
+-- ==========================================
+local function getGuiContainer()
+    if typeof(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then
+            return hui
+        end
+    end
+    return CoreGui
+end
+
+local function createUI()
+    local container = getGuiContainer()
+    if container:FindFirstChild("hanzxs_AFK_Screen") then
+        container.hanzxs_AFK_Screen:Destroy()
+    end
+    if CoreGui:FindFirstChild("hanzxs_AFK_Screen") then
+        CoreGui.hanzxs_AFK_Screen:Destroy()
+    end
+    local playerGui = Players.LocalPlayer and Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if playerGui and playerGui:FindFirstChild("hanzxs_AFK_Screen") then
+        playerGui.hanzxs_AFK_Screen:Destroy()
+    end
+
+    local mainGui = Instance.new("ScreenGui")
+    mainGui.Name = "hanzxs_AFK_Screen"
+    mainGui.IgnoreGuiInset = true
+    mainGui.ResetOnSpawn = false
+    mainGui.DisplayOrder = 999999
+
+    -- Latar Hitam (Hanya muncul jika di-ON-kan)
+    local frame = Instance.new("Frame")
+    frame.Name = "BlackScreenFrame"
+    frame.BackgroundColor3 = Color3.new(0.05, 0.05, 0.05)
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.ZIndex = 999999
+    frame.Visible = systemEnabled
+    frame.Parent = mainGui
+
+    -- Teks Status
+    statusText = Instance.new("TextLabel")
+    statusText.Size = UDim2.new(1, 0, 1, 0)
+    statusText.BackgroundTransparency = 1
+    statusText.TextColor3 = Color3.new(0, 1, 0)
+    statusText.TextSize = 35
+    statusText.Font = Enum.Font.Code
+    statusText.ZIndex = 1000000
+    statusText.Text = systemEnabled and "hanzxs AFK System Active" or ""
+    statusText.Parent = frame
+
+    -- Tombol ON/OFF (Mengambang agar bisa diklik)
+    local toggleBtn = Instance.new("TextButton")
+    toggleBtn.Size = UDim2.new(0, 150, 0, 50)
+    toggleBtn.Position = UDim2.new(1, -160, 1, -60) -- Pojok kanan bawah
+    toggleBtn.BackgroundColor3 = systemEnabled and Color3.new(0, 0.6, 0) or Color3.new(0.8, 0, 0)
+    toggleBtn.TextColor3 = Color3.new(1, 1, 1)
+    toggleBtn.Font = Enum.Font.GothamBold
+    toggleBtn.TextSize = 20
+    toggleBtn.Text = systemEnabled and "hanzxs: ON" or "hanzxs: OFF"
+    toggleBtn.ZIndex = 1000001
+    toggleBtn.Parent = mainGui
+
+    -- Sudut tumpul tombol
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = toggleBtn
+
+    local success = pcall(function() mainGui.Parent = container end)
+    if not success then
+        pcall(function() mainGui.Parent = CoreGui end)
+    end
+    if not mainGui.Parent and playerGui then
+        mainGui.Parent = playerGui
+    end
+
+    return mainGui, frame, toggleBtn
+end
+
+local gui, blackFrame, toggleButton = createUI()
+
+-- ==========================================
+-- 2. LOGIKA OPTIMASI (ON) & RESTORE (OFF)
+-- ==========================================
+local function setPartHidden(part, hidden)
+    if hidden then
+        if originalTransparencies[part] == nil then
+            originalTransparencies[part] = part.Transparency
+        end
+        part.Transparency = 1
+    else
+        if originalTransparencies[part] ~= nil then
+            part.Transparency = originalTransparencies[part]
+        else
+            part.Transparency = 0
+        end
+    end
+end
+
+local function toggleOptimization(state)
+    isOptimized = state
+    blackFrame.Visible = state
+
+    if state then
+        -- MODE ON (Matikan Render)
+        pcall(function() RunService:Set3dRenderingEnabled(false) end)
+        pcall(function() settings().Rendering.QualityLevel = 1 end)
+        Lighting.Brightness = 0
+        Lighting.ClockTime = 0
+        Lighting.FogEnd = 0
+        Lighting.GlobalShadows = false
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                setPartHidden(obj, true)
+            end
+        end
+    else
+        -- MODE OFF (Hidupkan Kembali Render)
+        pcall(function() RunService:Set3dRenderingEnabled(true) end)
+        pcall(function()
+            if originalSettings.QualityLevel ~= nil then
+                settings().Rendering.QualityLevel = originalSettings.QualityLevel
+            end
+        end)
+        Lighting.Brightness = originalSettings.Brightness
+        Lighting.ClockTime = originalSettings.ClockTime
+        Lighting.FogEnd = originalSettings.FogEnd
+        Lighting.GlobalShadows = originalSettings.GlobalShadows
+
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                setPartHidden(obj, false)
+            end
+        end
+    end
+end
+
+local function killObject(obj)
+    if obj:IsA("Decal")
+        or obj:IsA("Texture")
+        or obj:IsA("ParticleEmitter")
+        or obj:IsA("Trail")
+        or obj:IsA("Fire")
+        or obj:IsA("Smoke")
+        or obj:IsA("Sparkles")
+        or obj:IsA("ShirtGraphic")
+        or obj:IsA("Clothing") then
+        pcall(function() obj:Destroy() end)
+    elseif obj:IsA("BasePart") then
+        obj.Material = Enum.Material.SmoothPlastic
+        if isOptimized then
+            setPartHidden(obj, true)
+        end
+    end
+end
+
+-- Eksekusi pertama kali jika sistem menyala
+if systemEnabled then
+    toggleOptimization(true)
+
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        killObject(obj)
+    end
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        pcall(function() terrain:Clear() end)
+    end
+end
+
+local descendantConn = Workspace.DescendantAdded:Connect(function(obj)
+    if systemEnabled and isOptimized then
+        killObject(obj)
+    end
+end)
+
+-- ==========================================
+-- 3. INTERAKSI TOMBOL ON / OFF
+-- ==========================================
+toggleButton.MouseButton1Click:Connect(function()
+    systemEnabled = not systemEnabled
+
+    if systemEnabled then
+        toggleButton.Text = "hanzxs: ON"
+        toggleButton.BackgroundColor3 = Color3.new(0, 0.6, 0)
+        toggleOptimization(true)
+        if statusText then
+            statusText.Text = "hanzxs AFK System Active"
+        end
+    else
+        toggleButton.Text = "hanzxs: OFF"
+        toggleButton.BackgroundColor3 = Color3.new(0.8, 0, 0)
+        toggleOptimization(false)
+        if statusText then
+            statusText.Text = ""
+        end
+    end
+end)
+
+-- ==========================================
+-- 4. STATUS LOOP (TANPA AUTO HOP / DETECT PLAYER)
+-- ==========================================
+task.spawn(function()
+    while running do
+        task.wait(1)
+        if not running then break end
+
+        if systemEnabled then
+            if statusText then
+                statusText.Text = "hanzxs AFK System Active\nMode: Low Render / Black Screen"
+            end
+        else
+            if statusText then
+                statusText.Text = ""
+            end
+        end
+    end
+end)
+
+ENV._HanzxsCleanup = function()
+    running = false
+    systemEnabled = false
+    if descendantConn then
+        descendantConn:Disconnect()
+    end
+    pcall(function() RunService:Set3dRenderingEnabled(true) end)
+    if gui then
+        gui:Destroy()
+    end
+end
